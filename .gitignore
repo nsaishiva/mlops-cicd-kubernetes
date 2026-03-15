@@ -1,3 +1,5 @@
+.dvc
+.venv
 models/*.pkl
 *.pyc
 __pycache__/
