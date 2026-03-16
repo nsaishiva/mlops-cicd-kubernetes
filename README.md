@@ -90,26 +90,36 @@ python api.py
 dvc init
 
 # Configure S3 remote
-dvc remote add -d myremote s3://my-bucket/churn-model
+# Add a remote for datasets
+dvc remote add -d dataset-remote s3://sai-mlops-s3-bucket/datasets
 
+# Add a remote for models
+dvc remote add model-remote s3://sai-mlops-s3-bucket/models
+
+# Track dataset
 dvc add data/churn_data.csv
-dvc push
+
+# Track model
+dvc add models/churn_model.pkl
+
+# Push dataset to the datasets folder
+dvc push data/churn_data.csv -r dataset-remote # s3 permission role required
+
+# Push model to the models folder
+dvc push models/churn_model.pkl -r model-remote
 
 ls data/  # Will see churn_data.csv and churn_data.csv.dvc(S3 bucket related info - md5, size, hash, path of mail file) both will be available.
 
 git status
 
 vim .gitignore # add .dvc
-git add .
-git commit -am " dvc related files"
 
-git push 
+# Commit DVC metadata
+git add models/churn_model.pkl.dvc .dvc/ .gitignore
+git commit -m "Track model with DVC"
 
-# Track model with DVC
-dvc add models/churn_model.pkl
-
-# Push to S3
-dvc push
+# git push
+git push https://github.com/nsaishiva/mlops-cicd-kubernetes.git # Then provide the credentials.
 
 # Commit DVC metadata
 git add models/churn_model.pkl.dvc .dvc/ .gitignore
@@ -132,11 +142,15 @@ aws s3 mb s3://my-bucket
 # Push model to S3 using DVC
 dvc push
 
-# Verify model is in S3
-aws s3 ls s3://my-bucket/churn-model/models/ --recursive
+aws s3 cp models/churn_model.pkl s3://sai-mlops-s3-bucket/models/
+
+# Verify model and dataset is in S3
+apt install awscli
+aws s3 ls s3://sai-mlops-s3-bucket/models --recursive
+aws s3 ls s3://sai-mlops-s3-bucket/datasets --recursive
 ```
 
-The model will be stored in S3 at: `s3://my-bucket/churn-model/models/churn_model.pkl`
+The model will be stored in S3 at: `s3://sai-mlops-s3-bucket/models/churn_model.pkl`
 
 ### 4. S3 Configuration
 
@@ -145,43 +159,82 @@ The model will be stored in S3 at: `s3://my-bucket/churn-model/models/churn_mode
 ### 5. Kubernetes with KIND
 
 ```bash
+# Install Docker
+sudo apt update && sudo apt upgrade -y
+sudo apt install docker.io -y
+
+sudo usermod -aG docker $USER && newgrp docker
+docker ps
+
+# Install KIND
+
+curl -Lo ./kind https://kind.sigs.k8s.io/dl/v0.31.0/kind-linux-amd64
+chmod +x ./kind && sudo mv ./kind /usr/local/bin/kind
+
+kind --version
+
+# Install Kubectl
+
+curl -LO "https://dl.k8s.io/release/$(curl -L -s https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
+chmod +x ./kubectl && sudo mv ./kubectl /usr/local/bin/kubectl
+
+kubectl version --client
+
 # Create KIND cluster
 kind create cluster --name churn-model
+
+docker push
 ```
 
 ### 6. KServe Setup
 
 ```bash
-# Install KServe
-kubectl apply -f https://github.com/kserve/kserve/releases/download/v0.11.0/kserve.yaml
+# Install Cert Manager
+kubectl apply -f https://github.com/cert-manager/cert-manager/releases/latest/download/cert-manager.yaml
 
-# Create namespace, ServiceAccount and S3 secret for KServe
-kubectl create namespace kserve
+# Install helm
+sudo snap install helm --classic
 
-# Install kserve crds - certs, kserve-controllers
+helm repo add bitnami https://charts.bitnami.com/bitnami
+helm repo update
+
+# Install KServe CRDs - Create namespace, ServiceAccount and S3 secret for KServe
+kubectl create namespace ml
+
+helm install kserve-crd oci://ghcr.io/kserve/charts/kserve-crd \
+  --version v0.16.0 \
+  -n ml \
+  --wait
 
 kubectl get crds
 
-kubectl create ns ml
+# Install KServe controller
 
-vim svcaccount.yaml # edit ns to ml
+helm list -n ml
 
-kubectl apply -f svcaccount.yaml
+# Install KServe
+kubectl apply -f https://github.com/kserve/kserve/releases/download/v0.11.0/kserve.yaml
+
+kubectl get crds
+
+kubectl apply -f serviceaccount.yaml
 kubectl get sa -n ml
 
 # Update k8s/serviceaccount.yaml with your AWS credentials first
 kubectl apply -f k8s/serviceaccount.yaml
+kubectl get sa -n ml
 
 # Deploy inference service
 kubectl apply -f k8s/inference.yaml # directly we can't access model in s3 so k8s SA is required.
 
 kubectl get pods -n ml -w
+kubectl get svc -n ml
 
 # Check inference service
-kubectl get inferenceservice -n churn-model
+kubectl get inferenceservice -n ml
 
 # Wait for it to be ready
-kubectl get inferenceservice churn-predictor -n churn-model -w
+kubectl get inferenceservice churn-predictor -n ml -w
 
 kubectl port-forward svc/churn-predictor 6009:80 --add 0.0.0.0 -n ml
 
@@ -205,7 +258,7 @@ INGRESS_HOST=$(kubectl get inferenceservice churn-predictor -n churn-model -o js
 SERVICE_HOSTNAME=$(kubectl get inferenceservice churn-predictor -n churn-model -o jsonpath='{.status.url}' | cut -d/ -f3)
 
 # For local KIND cluster, port-forward
-kubectl port-forward -n churn-model service/churn-predictor-predictor-default 8080:80
+kubectl port-forward -n ml service/churn-predictor-predictor-default 8080:80
 
 # Test prediction with curl
 # Note: sklearn models expect data as arrays, not named features
@@ -228,6 +281,8 @@ Expected response:
 
 ### 8. GitHub Actions
 
+Configure mlops-pipeline.yaml
+
 **Required Secrets:**
 
 - `AWS_ACCESS_KEY_ID`
@@ -236,13 +291,14 @@ Expected response:
 **Pipeline Flow:**
 
 1. Checkout code
-2. Generate dataset
-3. Train model
-4. Push model to S3 via DVC
-5. Build Docker image
-6. Push image to ECR
-7. Update `inference.yaml` with new image tag
-8. Commit changes (triggers ArgoCD)
+2. Install dependencies
+3. Generate dataset
+4. Train model
+5. Configure AWS credentials
+6. Push model to S3 via DVC
+7. Update inference.yaml with S3 model path
+8. Commit updated inference.yaml
+9. Commit changes (triggers ArgoCD)
 
 ### 9. ArgoCD (GitOps)
 
@@ -260,29 +316,30 @@ kubectl port-forward svc/argocd-server -n argocd 8080:443
 # Get admin password
 kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath="{.data.password}" | base64 -d
 
-kubectl get secret -n churn-model
+kubectl get secret -n ml
 kubectl edit secret s3-secret -n churn-model
 
-kubectl get pods -n churn-model
+kubectl get pods -n ml
+kubectl get svc -n ml
 
-kubectl get svc -n churn-model
-
-kubectl port-forward  pod/churn-predictor-XXX 8114:80 --address 0.0.0.0 -n churn-model
+kubectl port-forward  pod/churn-predictor-XXX 8114:80 --address 0.0.0.0 -n ml
 
 ```
-
 ## Complete MLOps Workflow
 
 1. **Developer pushes code** → GitHub
 2. **GitHub Actions triggered:**
+   - checkout code
+   - Install Dependencies
+   - Generate Dataset
    - Trains model
-   - Pushes model to S3 (DVC)
-   - Builds Docker image
-   - Pushes to ECR
-   - Updates `inference.yaml`
-3. **ArgoCD detects change** in `inference.yaml`
-4. **ArgoCD syncs** → Deploys to Kubernetes
-5. **KServe serves** the new model version
+   - Configure AWS credentials
+   - Pushes model and Dataset to S3 (DVC)
+   - Update inference.yaml with S3 model path
+   - Commit changes (triggers ArgoCD)
+4. **ArgoCD detects change** in `inference.yaml`
+5. **ArgoCD syncs** → Deploys to Kubernetes
+6. **KServe serves** the new model version
 
 ## API Usage
 
