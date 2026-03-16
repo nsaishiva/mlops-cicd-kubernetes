@@ -8,10 +8,3 @@ spec:
     serviceAccountName: sa-s3-access
     sklearn:
       storageUri: s3://sai-mlops-s3-bucket/models/churn_model.pkl
-    resources:
-      requests:
-        cpu: "100m"
-        memory: "256Mi"
-      limits:
-        cpu: "500m"
-        memory: "512Mi"
