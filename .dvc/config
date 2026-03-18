@@ -1,6 +1,0 @@
-[core]
-    remote = dataset-remote
-['remote "dataset-remote"']
-    url = s3://sai-mlops-s3-bucket/datasets
-['remote "model-remote"']
-    url = s3://sai-mlops-s3-bucket/models
