@@ -1,5 +1,5 @@
 outs:
-- md5: e493a94383422dc0d84908bc2e414d23
-  size: 2977989
+- md5: fc505b32157cd676a4225b7794b17095
+  size: 2977955
   hash: md5
   path: churn_model.pkl
