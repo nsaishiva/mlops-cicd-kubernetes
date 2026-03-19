@@ -326,27 +326,40 @@ Configure mlops-pipeline.yaml
 
 ```bash
 # Install ArgoCD
+kind get clusters
+
 kubectl create namespace argocd
-kubectl apply -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
+kubectl apply -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml --server-side
+
+kubectl get svc -n argocd
 
 # Deploy application
 kubectl apply -f argocd/application.yaml
 
-# Access ArgoCD UI
-kubectl port-forward svc/argocd-server -n argocd 8080:443
+kubectl get secret -n argocd
+kubectl edit secret s3-secret -n churn-model
 
 # Get admin password
 kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath="{.data.password}" | base64 -d
 
-kubectl get secret -n ml
-kubectl edit secret s3-secret -n churn-model
+VnzXnHQEX1NYmr8D
 
-kubectl get pods -n ml
-kubectl get svc -n ml
+# Access ArgoCD UI
+kubectl port-forward svc/argocd-server -n argocd 8090:443
 
-kubectl port-forward  pod/churn-predictor-XXX 8114:80 --address 0.0.0.0 -n ml
+127.0.0.1:8090
+
+kubectl get pods -n churn-argocd
+kubectl get secret -n churn-argocd
+kubectl edit secrets s3-secret -n churn-argocd
+
+kubectl get pods -n churn-argocd
+kubectl get svc -n churn-argocd
+
+kubectl port-forward  pod/churn-predictor-XXX 8114:80 --address 0.0.0.0 -n churn-model
 
 ```
+
 ## Complete MLOps Workflow
 
 1. **Developer pushes code** → GitHub

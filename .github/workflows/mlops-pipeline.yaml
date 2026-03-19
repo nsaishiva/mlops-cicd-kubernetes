@@ -13,50 +13,63 @@ jobs:
   train-and-deploy:
     runs-on: ubuntu-latest
     permissions:
-      contents: write  # Required to push commits
-    
+      contents: write
+
     steps:
-    - name: Checkout code
-      uses: actions/checkout@v3
-      with:
-        token: ${{ secrets.GITHUB_TOKEN }}  # Use built-in token
-    
-    - name: Set up Python
-      uses: actions/setup-python@v4
-      with:
-        python-version: '3.11'
-    
-    - name: Install dependencies
-      run: |
-        pip install -r requirements.txt
-    
-    - name: Generate dataset
-      run: python generate_data.py
-    
-    - name: Train model
-      run: python train.py
-    
-    - name: Configure AWS credentials
-      uses: aws-actions/configure-aws-credentials@v2
-      with:
-        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-        aws-region: ${{ env.AWS_REGION }}
-    
-    - name: Push model to S3 directly
-      run: |
-        aws s3 cp models/churn_model.pkl s3://sai-mlops-s3-bucket/models/churn_model.pkl
-        echo "Model pushed to S3 is success"
-    
-    - name: Update inference.yaml with S3 model path
-      run: |
-        MODEL_URI="s3://sai-mlops-s3-bucket/models/churn_model.pkl"
-        sed -i "s|storageUri: .*|storageUri: $MODEL_URI|g" k8s/inference.yaml
-    
-    - name: Commit updated inference.yaml
-      run: |
-        git config --local user.email "action@github.com"
-        git config --local user.name "GitHub Action"
-        git add k8s/inference.yaml
-        git commit -m "Update model S3 path [skip ci]" || echo "No changes"
-        git push || echo "No changes to push"
+      - name: Checkout code
+        uses: actions/checkout@v3
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+
+      - name: Generate dataset
+        run: python generate_data.py
+
+      - name: Train model
+        run: python train.py
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v2
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Push model to S3 with backup
+        run: |
+          # Check if model already exists in S3
+          if aws s3 ls s3://sai-mlops-s3-bucket/models/churn_model.pkl > /dev/null 2>&1; then
+            echo "Existing model found, creating backup..."
+            TIMESTAMP=$(date +"%Y%m%d-%H%M%S")
+            aws s3 cp \
+              s3://sai-mlops-s3-bucket/models/churn_model.pkl \
+              s3://sai-mlops-s3-bucket/models/churn_model.pkl-bkp-${TIMESTAMP}
+            echo "Backup created: churn_model.pkl-bkp-${TIMESTAMP}"
+          else
+            echo "No existing model found, skipping backup..."
+          fi
+
+          # Push new model
+          aws s3 cp models/churn_model.pkl s3://sai-mlops-s3-bucket/models/churn_model.pkl
+          echo "Model pushed to S3 successfully"
+
+      - name: Update inference.yaml with S3 model path
+        run: |
+          MODEL_URI="s3://sai-mlops-s3-bucket/models/churn_model.pkl"
+          sed -i "s|storageUri: .*|storageUri: $MODEL_URI|g" k8s/inference.yaml
+
+      - name: Commit updated inference.yaml
+        run: |
+          git config --local user.email "action@github.com"
+          git config --local user.name "GitHub Action"
+          git add k8s/inference.yaml
+          git commit -m "Update model S3 path [skip ci]" || echo "No changes"
+          git push || echo "No changes to push"
