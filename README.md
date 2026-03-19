@@ -67,6 +67,10 @@ churn-model/
 ### 1. Initial Setup
 
 ```bash
+# Create virtual environment
+python  -m venv .venv
+source .venv/bin/activate
+
 # Install dependencies
 pip install -r requirements.txt
 
@@ -81,13 +85,28 @@ python api.py
 # Visit http://localhost:8000/docs
 ```
 
-- Create S3 bucket in AWS and create a folder model
+- Create S3 bucket in AWS and create a folder models and datasets
+
+```sh
+# 1. Create the bucket (replace 'us-east-1' with your preferred region if needed)
+aws s3 mb s3://sai-mlops-s3-bucket --region us-east-1
+
+# 2. Create the 'models' folder
+aws s3api put-object --bucket sai-mlops-s3-bucket --key models/
+
+# 3. Create the 'datasets' folder
+aws s3api put-object --bucket sai-mlops-s3-bucket --key datasets/
+
+aws s3 ls s3://sai-mlops-s3-bucket/ # verify the folders
+```
 
 ### 2. DVC Setup (Data Version Control)
 
 ```bash
 # Initialize DVC
 dvc init
+
+# dvc init -f
 
 # Configure S3 remote
 # Add a remote for datasets
@@ -121,9 +140,7 @@ git commit -m "Track model with DVC"
 # git push
 git push https://github.com/nsaishiva/mlops-cicd-kubernetes.git # Then provide the credentials.
 
-# Commit DVC metadata
-git add models/churn_model.pkl.dvc .dvc/ .gitignore
-git commit -m "Track model with DVC"
+
 ```
 
 ### 3. Push Model to S3
@@ -163,6 +180,8 @@ The model will be stored in S3 at: `s3://sai-mlops-s3-bucket/models/churn_model.
 sudo apt update && sudo apt upgrade -y
 sudo apt install docker.io -y
 
+docker --version
+
 sudo usermod -aG docker $USER && newgrp docker
 docker ps
 
@@ -181,9 +200,10 @@ chmod +x ./kubectl && sudo mv ./kubectl /usr/local/bin/kubectl
 kubectl version --client
 
 # Create KIND cluster
+kind get clusters
 kind create cluster --name churn-model
+kubectl config current-context
 
-docker push
 ```
 
 ### 6. KServe Setup
@@ -191,6 +211,7 @@ docker push
 ```bash
 # Install Cert Manager
 kubectl apply -f https://github.com/cert-manager/cert-manager/releases/latest/download/cert-manager.yaml
+kubectl get pods -n cert-manager
 
 # Install helm
 sudo snap install helm --classic
@@ -199,35 +220,36 @@ helm repo add bitnami https://charts.bitnami.com/bitnami
 helm repo update
 
 # Install KServe CRDs - Create namespace, ServiceAccount and S3 secret for KServe
-kubectl create namespace ml
+kubectl create namespace kserve
 
 helm install kserve-crd oci://ghcr.io/kserve/charts/kserve-crd \
-  --version v0.16.0 \
-  -n ml \
+  --version v0.17.0 \
+  -n kserve \
   --wait
+
+# kubectl apply -f https://github.com/kserve/kserve/releases/download/v0.11.2/kserve.yaml
 
 kubectl get crds
 
 # Install KServe controller
 
-helm list -n ml
+helm install kserve oci://ghcr.io/kserve/charts/kserve \
+  --version v0.17.0 \
+  -n kserve \
+  --set kserve.controller.deploymentMode=RawDeployment \
+  --wait
 
-# Install KServe
-kubectl apply -f https://github.com/kserve/kserve/releases/download/v0.11.0/kserve.yaml
+kubectl get pods -n kserve
 
-kubectl get crds
+# Update k8s/svcaccount.yaml with your AWS credentials first
+kubectl create ns ml
 
-kubectl apply -f serviceaccount.yaml
-kubectl get sa -n ml
-
-# Update k8s/serviceaccount.yaml with your AWS credentials first
-kubectl apply -f k8s/serviceaccount.yaml
+kubectl apply -f k8s/svcaccount.yaml # directly we can't access model in s3 so k8s SA is required.
 kubectl get sa -n ml
 
 # Deploy inference service
-kubectl apply -f k8s/inference.yaml # directly we can't access model in s3 so k8s SA is required.
+kubectl apply -f k8s/inference.yaml
 
-kubectl get pods -n ml -w
 kubectl get svc -n ml
 
 # Check inference service
