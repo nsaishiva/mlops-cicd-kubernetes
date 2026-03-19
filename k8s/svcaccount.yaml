@@ -10,8 +10,8 @@ metadata:
     serving.kserve.io/s3-region: ap-south-1
 type: Opaque
 stringData:
-  AWS_ACCESS_KEY_ID: AKIAQFRKZIFZHPKPX27X
-  AWS_SECRET_ACCESS_KEY: bHbRaSFPuCyBNFwFq5QVD3b2nndemEP8VciytmrX
+  AWS_ACCESS_KEY_ID: PLACEHOLDER
+  AWS_SECRET_ACCESS_KEY: PLACEHOLDER
 ---
 apiVersion: v1
 kind: ServiceAccount
